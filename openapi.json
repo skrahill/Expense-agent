@@ -1,0 +1,457 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "Expense Policy and Anomaly Detection API",
+    "description": "API services for validating expense inputs, checking policy compliance, detecting financial anomalies, and escalating high-risk claims.",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://053e7a7629fc.ngrok-free.app",
+      "description": "Local Development Server"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "getHealthStatus",
+        "summary": "Health Check",
+        "responses": {
+          "200": {
+            "description": "Service is operational",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "example": "ok"
+                    },
+                    "service": {
+                      "type": "string",
+                      "example": "expense-policy-api"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validate": {
+      "post": {
+        "operationId": "validateExpenseInput",
+        "summary": "Step 1: Validate Raw Expense Data",
+        "description": "Checks for completeness, numeric types, department match, and basic sanity of the expense claim.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Validation result string (Passed_... or Failed_...)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON body"
+          }
+        }
+      }
+    },
+    "/policy": {
+      "post": {
+        "operationId": "checkPolicyCompliance",
+        "summary": "Step 2: Check Policy Compliance",
+        "description": "Determines the required approval level based on amount thresholds and department budgets. Requires the validated string output from `/validate`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "text/plain": {
+              "schema": {
+                "type": "string",
+                "example": "Passed_E1001_5500.00_Client-dinner_INR_Amit-Rao_SALES_E2001_True"
+              },
+              "encoding": {
+                "content-type": {
+                  "contentType": "text/plain"
+                }
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "validated_payload": {
+                    "type": "string",
+                    "description": "The string output from the /validate endpoint."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Policy result string (AutoApprove_..., Escalate_..., or Failed_...)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/process": {
+      "post": {
+        "operationId": "fullProcessValidationAndPolicy",
+        "summary": "Combined Step 1 & 2: Validate and Check Policy",
+        "description": "Runs both validation and policy checks on raw expense data.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Combined results of validation and policy checks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "validator_result": {
+                      "type": "string",
+                      "example": "Passed_E1001_120.00_Lunch_USD_Amit-Rao_SALES_E2001_True"
+                    },
+                    "policy_result": {
+                      "type": "string",
+                      "example": "AutoApprove_WithinThreshold_System_120.00_USD_E1001_Amit-Rao_SALES_E2001_True_100000.00"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/anomaly": {
+      "post": {
+        "operationId": "detectAnomaliesAndDetermineFinalDecision",
+        "summary": "Step 3: Anomaly Detection and Final Decision",
+        "description": "Takes the policy result string, performs historical anomaly checks (duplicates, frequency, overspend projection), and outputs the final structured decision.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "policy_result_string"
+                ],
+                "properties": {
+                  "policy_result_string": {
+                    "type": "string",
+                    "description": "The result string generated by the policy check endpoint.",
+                    "example": "Escalate_AmountExceedsThreshold_Manager_5500.00_INR_E1001_Amit-Rao_SALES_E2001_True_5000.00"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final structured decision including anomaly report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnomalyReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request - Invalid JSON or missing 'policy_result_string' key."
+          }
+        }
+      }
+    },
+    "/send-email": {
+      "post": {
+        "operationId": "sendEscalationEmail",
+        "summary": "Step 4: Send Escalation Email (If Needed)",
+        "description": "Sends an email notification if the decision in the provided payload is 'Escalate'. Requires the JSON output from the `/anomaly` endpoint.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnomalyReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Email sending status (success or skipped).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cfo-summary": {
+      "get": {
+        "operationId": "getCfoSummaryReport",
+        "summary": "CFO Dashboard: Generate Summary Report",
+        "description": "Retrieves aggregated statistics and decision metrics from the database (requires MySQL connection).",
+        "responses": {
+          "200": {
+            "description": "Aggregated expense report summary.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CfoSummaryReport"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Database connection or query failed."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ExpenseInput": {
+        "type": "object",
+        "required": [
+          "employee_id",
+          "department",
+          "amount",
+          "purpose",
+          "currency"
+        ],
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "The unique ID of the employee (e.g., E1001).",
+            "example": "E1005"
+          },
+          "department": {
+            "type": "string",
+            "description": "The employee's department (must match internal records).",
+            "example": "SALES"
+          },
+          "amount": {
+            "type": "string",
+            "description": "The expense amount (will be parsed as float).",
+            "example": "12000.50"
+          },
+          "purpose": {
+            "type": "string",
+            "description": "Description of the expense.",
+            "example": "Conference fee"
+          },
+          "currency": {
+            "type": "string",
+            "description": "3-letter currency code (e.g., INR, USD).",
+            "example": "INR"
+          }
+        }
+      },
+      "ValidationResult": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "The output of the validation check. Starts with 'Passed_' or 'Failed_'.",
+            "example": "Passed_E1005_12000.50_Conference-fee_INR_Rahul-Jain_SALES_E2001_True"
+          }
+        }
+      },
+      "PolicyResult": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "The output of the policy check. Starts with 'AutoApprove_' or 'Escalate_'.",
+            "example": "Escalate_AmountExceedsThreshold_Manager_12000.50_INR_E1005_Rahul-Jain_SALES_E2001_True_5000.00"
+          }
+        }
+      },
+      "AnomalyDetails": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "example": "duplicate"
+          },
+          "message": {
+            "type": "string",
+            "example": "Found 3 similar claims within 30 days."
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "A list of historical records matching the anomaly criteria."
+          }
+        }
+      },
+      "AnomalyReport": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "Final decision (AutoApprove or Escalate).",
+            "example": "Escalate"
+          },
+          "reason": {
+            "type": "string",
+            "description": "The primary reason for the decision, possibly suffixed with -FlaggedByAnomalyDetection.",
+            "example": "AmountExceedsThreshold-FlaggedByAnomalyDetection"
+          },
+          "approver_level": {
+            "type": "string",
+            "description": "The required level of approval (e.g., Manager, CFO, System).",
+            "example": "Manager"
+          },
+          "threshold": {
+            "type": "number",
+            "format": "float",
+            "nullable": true,
+            "description": "The specific policy threshold that was crossed."
+          },
+          "department_budget": {
+            "type": "number",
+            "format": "float",
+            "nullable": true
+          },
+          "raw_input": {
+            "type": "object",
+            "description": "Parsed expense data."
+          },
+          "_anomaly_report": {
+            "type": "object",
+            "properties": {
+              "anomalies_found": {
+                "type": "boolean"
+              },
+              "anomalies": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AnomalyDetails"
+                }
+              },
+              "duplicate_count": {
+                "type": "integer"
+              },
+              "frequency_count_last_7_days": {
+                "type": "integer"
+              },
+              "same_amount_count": {
+                "type": "integer"
+              },
+              "projected_department_spend": {
+                "type": "number",
+                "format": "float",
+                "nullable": true
+              }
+            }
+          }
+        }
+      },
+      "EmailResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Status of the email attempt (success or skipped).",
+            "example": "success"
+          },
+          "message": {
+            "type": "string",
+            "example": "Email successfully sent to shaikhrahil3799@gmail.com"
+          }
+        }
+      },
+      "DecisionMetric": {
+        "type": "object",
+        "properties": {
+          "count": { "type": "integer" },
+          "percentage": { "type": "string" },
+          "total_amount": { "type": "number", "format": "float" }
+        }
+      },
+      "RiskMetric": {
+        "type": "object",
+        "properties": {
+          "count": { "type": "integer" },
+          "percentage": { "type": "string" }
+        }
+      },
+      "CfoSummaryReport": {
+        "type": "object",
+        "properties": {
+          "report_generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "overall_summary": {
+            "type": "object",
+            "properties": {
+              "total_reports_processed": { "type": "integer" },
+              "total_expense_amount": { "type": "number", "format": "float" },
+              "average_expense_amount": { "type": "string" }
+            }
+          },
+          "decision_metrics": {
+            "type": "object",
+            "properties": {
+              "auto_approved_reports": { "$ref": "#/components/schemas/DecisionMetric" },
+              "escalated_for_review": { "$ref": "#/components/schemas/DecisionMetric" }
+            }
+          },
+          "risk_and_anomaly_insights": {
+            "type": "object",
+            "properties": {
+              "reports_flagged_with_anomalies": { "$ref": "#/components/schemas/RiskMetric" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
